@@ -23,6 +23,35 @@ exec 9>/run/license-hub.lock
 flock -n 9 || fail 'Установщик уже работает'
 for p in "$APP" "$DATA" "$BACK" "$NG" "$APP/.env"; do [[ ! -L $p ]] || fail "Проверьте $p"; done
 [[ ! -e $APP || -f $APP/.hub-managed || -f $APP/.env ]] || fail 'Нештатный /opt/license-hub'
+if [[ ${1:-} == --bot-only ]];then
+ [[ -s $DATA/licenses.db && -s $DATA/signing.key && -s $APP/.env && -x $APP/venv/bin/python && -f $APP/bot.py && -f $APP/store.py ]] || fail 'Нужна установленная версия License Hub'
+ TMP=$(mktemp -d)
+ trap 'rm -rf "$TMP"' EXIT
+ project "$TMP/app"
+ python3.11 -m py_compile "$TMP/app/"{store,bot}.py
+ mkdir -p "$BACK"
+ old=$(mktemp -d "$BACK/bot-XXXXXXXX")
+ cp -a "$APP"/{store.py,bot.py,.env} "$old/"
+ bash "$TMP/app/backup"
+ restore_bot(){
+  trap - ERR INT TERM HUP
+  cp -a "$old"/{bot.py,store.py,.env} "$APP/"
+  systemctl restart license-bot
+  exit 1
+ }
+ trap restore_bot ERR INT TERM HUP
+ systemctl stop license-bot
+ install -m 0644 "$TMP/app/store.py" "$APP/store.py"
+ install -m 0644 "$TMP/app/bot.py" "$APP/bot.py"
+ if ! grep -q '^RHENIUM_TARGET=' "$APP/.env";then printf '\nRHENIUM_TARGET=8\n' >> "$APP/.env";fi
+ runuser -u license-hub -- "$APP/venv/bin/python" -B "$APP/store.py" init >/dev/null
+ systemctl start license-bot
+ sleep 4
+ systemctl is-active --quiet license-bot
+ trap - ERR INT TERM HUP
+ echo "Бот обновлён. Копия кода $old"
+ exit 0
+fi
 systemctl is-active --quiet nginx
 nginx -t
 TMP=$(mktemp -d)
@@ -41,7 +70,7 @@ grep -q '^BOT_TOKEN=.' "$TMP/env" || {
  printf '\nBOT_TOKEN=%s\n' "$token" >>"$TMP/env"
  unset token
 }
-for v in ADMIN_TELEGRAM_IDS=8413029966 REFERRAL_TARGET=3 REFERRAL_SCOPE=ALL;do
+for v in ADMIN_TELEGRAM_IDS=8413029966 REFERRAL_TARGET=3 RHENIUM_TARGET=8;do
  grep -q "^${v%%=*}=" "$TMP/env" || printf '\n%s\n' "$v" >>"$TMP/env"
 done
 python3.11 -I - "$TMP/env" <<'CHECK'

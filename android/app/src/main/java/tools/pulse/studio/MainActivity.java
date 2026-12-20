@@ -111,6 +111,12 @@ public final class MainActivity extends Activity {
                 }
             });
         }
+        @JavascriptInterface public void openBot(){
+            runOnUiThread(()->{
+                try{ startActivity(new Intent(Intent.ACTION_VIEW,Uri.parse("https://t.me/livermoretool_bot?start="+BuildConfig.FLAVOR))); }
+                catch(ActivityNotFoundException e){android.widget.Toast.makeText(MainActivity.this,"Откройте @livermoretool_bot",android.widget.Toast.LENGTH_LONG).show();}
+            });
+        }
         @JavascriptInterface public void pick(boolean multi){
             runOnUiThread(()->startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT)
                 .addCategory(Intent.CATEGORY_OPENABLE).setType("*/*").putExtra(Intent.EXTRA_ALLOW_MULTIPLE,multi),1));

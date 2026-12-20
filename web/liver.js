@@ -1,6 +1,12 @@
+import {texture} from './mobile.js'
+import {mapTool} from './map.js'
 import {$,call,click,guard,toast,pick,save,basename,encode,canvas,png} from './common.js'
 export function liver(){
- $('main').innerHTML=`<nav><button id="arch">IMG Архив</button><button id="dict">TXD Текстуры</button></nav>
+ $('main').innerHTML=`<nav><button id="arch">IMG Архив</button><button id="dict">TXD Текстуры</button><button id="mobile">TexDB</button><button id="world">Map Tool</button></nav>
+ <section id="mapPanel" hidden class="panel"></section>
+ <div id="mobilePanel" hidden class="panel"><p>Выберите вместе TXT, TOC и DAT одного варианта или TMB для миниатюр. Поддерживаются также DXT, ETC, PVR, UNC. Оригиналы открываются для чтения.</p>
+ <button id="dbopen">Открыть TexDB</button> <button id="copytex">Перенести в редактор TXD</button>
+ <input type="search" id="searchDB" placeholder="Поиск текстуры"><span id="dbtotal"></span><div id="dblist" class="list"></div><div id="dbpic"></div></div>
  <div class="grid"><section class="panel">
  <div class="row"><button id="open" class="primary">Открыть</button><button id="new">Создать</button><span id="total" class="sub"></span></div>
  <div class="row"><input type="search" id="filter" placeholder="Поиск по имени"></div>
@@ -38,11 +44,36 @@ export function liver(){
   tk=n;preview=el;$('#texname').value=n
   $('#print').replaceChildren(...(el?[el]:[]));$('#w').value=el?.width||'';$('#h').value=el?.height||''
  }
- function tab(m){mode=m;page=0;$('#filter').value='';draw()}
+ let names=[],activeTex,chosen
+ function pageMode(p){
+  $('.grid').hidden=p!=='edit';$('#mobilePanel').hidden=p!=='db';$('#mapPanel').hidden=p!=='map'
+  $('#world').classList.toggle('on',p==='map');$('#mobile').classList.toggle('on',p==='db')
+  if(p!=='edit')for(const b of [$('#arch'),$('#dict')])b.classList.remove('on')
+ }
+ function dbList(){
+  const found=names.filter(n=>n.toLowerCase().includes($('#searchDB').value.toLowerCase()))
+  $('#dbtotal').textContent=' '+found.length+' записей'+(found.length>500?' · первые 500, уточните поиск':'')
+  $('#dblist').replaceChildren(...found.slice(0,500).map(n=>{
+   const b=document.createElement('button');b.textContent=n
+   b.onclick=guard(async()=>{activeTex=null;$('#dbpic').replaceChildren();const el=await texture(n);activeTex=el;chosen=n;$('#dbpic').replaceChildren(el)})
+   return b
+  }))
+ }
+ $('#searchDB').oninput=dbList
+ click('#mobile',()=>pageMode('db'))
+ click('#dbopen',async()=>{const files=await pick(true);if(files.length){names=await call('mobile',{files});$('#dbpic').replaceChildren();activeTex=null;$('#searchDB').value='';dbList()}})
+ click('#copytex',()=>{show(required(activeTex),chosen);tab('txd');toast('Нажмите «Записать в TXD»')})
+ const map=mapTool(()=>names,files=>load(files))
+ click('#world',()=>{pageMode('map');map()})
+ function tab(m){pageMode('edit');mode=m;page=0;$('#filter').value='';draw()}
  function required(k){if(!k)throw Error('Сначала выберите запись');return k}
  function archive(res,reset=false){img=res.files;if(reset){ik='';$('#ver').value=res.version}draw()}
  async function load(files){
-  if(mode==='img'){
+  if(files.some(f=>/\.(txt|dat|toc|tmb|dxt|etc|pvr|unc)$/i.test(f))&&!files.some(f=>/\.img$/i.test(f))){
+   names=await call('mobile',{files});activeTex=null;$('#dbpic').replaceChildren();pageMode('db');dbList();return
+  }
+  if(mode==='img'||files.some(f=>/\.img$/i.test(f))){
+   mode='img'
    const file=files.find(x=>/\.img$/i.test(x)),dir=files.find(x=>/\.dir$/i.test(x))
    if(files.length&&!file)throw Error('Выберите архив .img')
    archive(await call('img',{file,dir}),true)

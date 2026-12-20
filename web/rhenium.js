@@ -13,6 +13,7 @@ export async function rhenium(){
  <select id="shade"><option>Solid</option><option>Wireframe</option><option>Material Preview</option><option>Vertex Colors</option><option>Night Colors</option></select>
  <button data-mode="translate" class="on">Move</button><button data-mode="rotate">Rotate</button><button data-mode="scale">Scale</button>
  <button id="fit">В кадр</button><button id="bones" class="on">Кости</button></div>
+ <div id="scaling" hidden><button id="smaller">−</button> <input type="range" id="factor" min="-4" max="4" step="0.01" value="0" aria-label="Масштаб"> <button id="bigger">+</button> <button id="unity">1×</button></div>
  <div id="view"><span id="stat"></span></div></div>
  <aside class="panel"><h2>Сцена</h2><select id="objects"></select>
  <div class="row"><button id="mesh">Редактировать меш</button><button id="apply">Применить</button></div>
@@ -39,6 +40,12 @@ export async function rhenium(){
  cam.up.set(0,0,1);cam.position.set(3,-4,2.5)
  const orbit=new OrbitControls(cam,renderer.domElement)
  const gizmo=new TransformControls(cam,renderer.domElement)
+ gizmo.addEventListener('mouseUp',()=>{
+  if(target&&gizmo.mode==='scale'){
+   for(const axis of 'xyz')if(!Number.isFinite(target.scale[axis])||Math.abs(target.scale[axis])<.0001)target.scale[axis]=1
+   fields();redraw()
+  }
+ })
  gizmo.setSize(.8);scene.add(gizmo.getHelper())
  gizmo.addEventListener('dragging-changed',e=>orbit.enabled=!e.value)
  const grid=new T.GridHelper(40,80,0x743345,0x302e36)
@@ -134,6 +141,13 @@ export async function rhenium(){
    g.setAttribute('skinIndex',new T.Uint16BufferAttribute(rig.indices,4))
    g.setAttribute('skinWeight',new T.Float32BufferAttribute(rig.weights,4))
    m.bind(skeleton,new T.Matrix4())
+   // Cancel only the parent frame. AttachedBindMode cancels local scale too.
+   m.bindMode=T.DetachedBindMode
+   const update=m.updateMatrixWorld
+   m.updateMatrixWorld=function(force){
+    if(this.parent)this.bindMatrix.copy(this.parent.matrixWorld)
+    update.call(this,force)
+   }
    m.frustumCulled=false
    delete d.rig
   }
@@ -164,14 +178,24 @@ export async function rhenium(){
  const inputs=Array.from(document.querySelectorAll('#xyz input'))
  function attr(){return {translate:'position',rotate:'rotation',scale:'scale'}[gizmo.mode]}
  function fields(){
+  $('#scaling').hidden=!target||gizmo.mode!=='scale'
   if(!target)return
+  if(gizmo.mode==='scale')$('#factor').value=Math.log2(Math.abs(target.scale.x)||1)
   $('#target').textContent=target.name+' · '+({position:'Координаты',rotation:'Поворот',scale:'Масштаб'}[attr()])+(gizmo.mode==='rotate'?' (°)':'')
   inputs.forEach((el,i)=>el.value=(target[attr()]['xyz'[i]]*(gizmo.mode==='rotate'?180/Math.PI:1)).toFixed(4))
  }
  inputs.forEach((el,i)=>el.onchange=()=>{
   if(!target)return
+  if(!el.value||!Number.isFinite(+el.value)||(attr()==='scale'&&Math.abs(+el.value)<.0001)){fields();return}
   target[attr()]['xyz'[i]]=Number(el.value)*(gizmo.mode==='rotate'?Math.PI/180:1);fields();redraw()
  })
+ function scaleBy(k){
+  if(!target)return
+  target.scale.multiplyScalar(k);target.updateMatrixWorld(true);fields();redraw()
+ }
+ $('#factor').oninput=e=>scaleBy(2**Number(e.target.value)/(Math.abs(target.scale.x)||1))
+ click('#smaller',()=>scaleBy(.8));click('#bigger',()=>scaleBy(1.25))
+ click('#unity',()=>{if(target){target.scale.setScalar(1);fields();redraw()}})
  function focus(t){
   target=t;gizmo.detach()
   if(t)gizmo.attach(t)
@@ -285,6 +309,7 @@ export async function rhenium(){
  click('#split',()=>{const list=split(bake(editable(selected)));remove(selected);list.forEach(add);select(objects.at(-1))})
  click('#remove',()=>{remove(external(selected));select(objects[0])})
  document.querySelectorAll('[data-mode]').forEach(b=>b.onclick=()=>{
+  if(b.dataset.mode==='scale'&&selected&&target!==selected)focus(selected)
   gizmo.setMode(b.dataset.mode);document.querySelectorAll('[data-mode]').forEach(x=>x.classList.toggle('on',x===b));fields();redraw()
  })
  $('#objects').onchange=()=>select(objects[+$('#objects').value])

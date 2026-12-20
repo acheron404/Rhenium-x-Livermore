@@ -109,5 +109,31 @@ def test_auto_credit(monkeypatch):
     monkeypatch.setattr(bot,'send',lambda uid,msg,*a: messages.append((uid,msg)))
     monkeypatch.setattr(bot,'subscribed',lambda uid:True)
     bot.process(51,'/start')
+    bot.process(51,'goal LIVERMORE')
     for i in (52,53,54,54):bot.process(i,'/start ref_51')
     assert sum(uid==51 and '<code>' in m for uid,m in messages)==1
+@pytest.mark.parametrize('first',['RHENIUM','LIVERMORE'])
+def test_two_products(monkeypatch,first):
+    monkeypatch.setenv('BOT_TOKEN','test')
+    import bot
+    monkeypatch.setattr(bot,'send',lambda *a:None)
+    monkeypatch.setattr(bot,'subscribed',lambda u:True)
+    bot.process(1,'/start')
+    bot.process(1,'goal '+first)
+    for i in range(2,12):bot.process(i,'/start ref_1')
+    bot.process(1,'goal '+('LIVERMORE' if first=='RHENIUM' else 'RHENIUM'))
+    with store.tx() as c:assert c.execute('select scope from licenses').fetchall()[0][0]==first and c.execute('select count(*) from claims').fetchone()[0]==1
+    bot.process(12,'/start ref_1')
+    bot.process(1,'/ref')
+    with store.tx() as c:
+        assert c.execute('select count(*) from spent').fetchone()[0]==11
+        assert c.execute('select count(distinct scope) from licenses').fetchone()[0]==2
+def test_legacy_all(monkeypatch):
+    store.register(1,None)
+    with store.tx() as c:
+        kid,_=store.issue(c,'ALL',0,1,1)
+        c.execute('UPDATE users SET reward=? WHERE uid=1',(kid,))
+    store.init();store.init()
+    with store.tx() as c:
+        assert {r[0] for r in c.execute('SELECT product FROM claims WHERE uid=1')}=={'LIVERMORE','RHENIUM'}
+        assert c.execute('select status from licenses where id=?',(kid,)).fetchone()[0]=='active'

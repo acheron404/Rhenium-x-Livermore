@@ -18,6 +18,10 @@ def smoke(browser,path,app):
     shutil.copy(root/'tests'/'pack.obj',path/'in')
     shutil.copy(root/'assets/branding/livermore_icon.png',path/'in')
     picks=[['base.dff'],['pack.obj']] if app=='rhenium' else [['livermore_icon.png']]
+    from test_mobile import samples
+    if app=='livermore':
+        samples(path/'in')
+        picks.extend([['db.txt','db.dxt.toc','db.dxt.dat'],['map.img'],['db.txt','db.dxt.toc','db.dxt.dat']])
     from fixtures import make
     if app=='rhenium':picks.extend(make(path/'in'))
     page=browser.new_page(viewport={'width':390,'height':840})
@@ -35,6 +39,14 @@ def smoke(browser,path,app):
         page.click('#open' if app=='rhenium' else '#dict')
         if app=='rhenium':
             page.wait_for_selector('#bone option:nth-child(2)',state='attached')
+            page.click('[data-mode=scale]')
+            page.click('#bigger')
+            page.click('#export')
+            page.wait_for_selector('output:has-text("Сохранено")')
+            assert abs(Model((path/'out'/'Rhenium.dff').read_bytes()).c.geometry_list[0].vertices[2].z-2.5)<.001
+            page.click('#unity')
+            page.click('[data-mode=translate]')
+            page.evaluate("document.querySelector('output').hidden=true")
             page.click('#import')
             page.wait_for_selector('#objects option:nth-child(2)',state='attached')
             page.select_option('#bone','1')
@@ -64,6 +76,15 @@ def smoke(browser,path,app):
             page.wait_for_selector('output:has-text("Сохранено")')
             from core.archive import Dictionary
             assert Dictionary((path/'out'/'textures.txd').read_bytes()).read('livermore_icon')[:2]==(128,128)
+            page.click('#mobile');page.click('#dbopen')
+            for name in ['skin','etc','pv','raw']:
+                page.locator('#dblist').get_by_text(name,exact=True).click()
+                page.wait_for_selector('#dbpic canvas')
+                if name=='skin':assert page.eval_on_selector('#dbpic canvas','e=>e.getContext("2d").getImageData(0,0,1,1).data[0]')==255
+            page.click('#world');page.click('#mapImg')
+            page.wait_for_selector('#mapInfo:has-text("объектов 1")')
+            page.click('#mapTXD')
+            page.wait_for_selector('#mapInfo:has-text("текстур 1")')
         assert not errors,errors
         if os.getenv('UI_SNAP'):page.screenshot(path=os.environ['UI_SNAP']+'/'+app+'.png')
         print(app,'UI passed')

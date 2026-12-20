@@ -23,6 +23,7 @@ async function start(){
    }
   }finally{syncing=false}
  }
+ click('#getKey',async()=>window.Studio?Studio.openBot():pywebview.api.openBot())
  $('#license').onsubmit=guard(e=>{e.preventDefault();return unlock($('#key').value.trim())})
  click('#logout',async()=>{await call('forget');$('#shell').hidden=true;$('#gate').hidden=false;$('#hint').textContent='Введите новый ключ'})
  const refresh=guard(async()=>{if($('#gate').hidden)await unlock()})

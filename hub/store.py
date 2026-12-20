@@ -36,6 +36,11 @@ def init():
         CREATE TABLE IF NOT EXISTS users(
             uid INTEGER PRIMARY KEY,referrer INTEGER REFERENCES users(uid),joined INTEGER NOT NULL,
             reward INTEGER REFERENCES licenses(id),CHECK(uid<>referrer));
+        CREATE TABLE IF NOT EXISTS claims(uid INTEGER REFERENCES users(uid),product TEXT,key_id INTEGER REFERENCES licenses(id),PRIMARY KEY(uid,product));
+        CREATE TABLE IF NOT EXISTS spent(invitee INTEGER PRIMARY KEY REFERENCES users(uid),key_id INTEGER REFERENCES licenses(id));
+        CREATE TABLE IF NOT EXISTS goal(uid INTEGER PRIMARY KEY REFERENCES users(uid),product TEXT);
+        INSERT OR IGNORE INTO claims SELECT u.uid,'LIVERMORE',reward FROM users u JOIN licenses l ON l.id=u.reward WHERE l.scope IN ('LIVERMORE','ALL');
+        INSERT OR IGNORE INTO claims SELECT u.uid,'RHENIUM',reward FROM users u JOIN licenses l ON l.id=u.reward WHERE l.scope IN ('RHENIUM','ALL');
         CREATE INDEX IF NOT EXISTS invited ON users(referrer);
         CREATE TRIGGER IF NOT EXISTS added AFTER INSERT ON key_activations
             BEGIN UPDATE licenses SET used_count=used_count+1 WHERE id=NEW.key_id; END;

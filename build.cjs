@@ -13,7 +13,9 @@ for (const a of ['livermore','rhenium']){
     }
 }
 for(const p of ['index.html','style.css'])fs.copyFileSync('web/'+p,'dist/'+p)
-require('esbuild').buildSync({entryPoints:['web/main.js'],bundle:true,minify:true,outfile:'dist/app.js',target:'chrome100',legalComments:'inline'})
+require('./decoder.cjs')
+require('esbuild').buildSync({loader:{'.wasm':'binary'},external:['node:module'],define:{'import.meta.url':'document.baseURI'},entryPoints:['web/main.js'],bundle:true,minify:true,outfile:'dist/app.js',target:'chrome100',legalComments:'inline'})
+fs.unlinkSync('dist/binding.mjs')
 const key=process.env.LICENSE_PUBLIC_KEY||''
 if(key && !/^[A-Za-z0-9+/]{43}=$/.test(key))throw Error('LICENSE_PUBLIC_KEY')
 fs.writeFileSync('dist/key.txt',key)

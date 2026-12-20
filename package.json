@@ -13,6 +13,7 @@
   "dependencies": {
     "@resvg/resvg-js": "^2.6.2",
     "esbuild": "^0.25.11",
+    "texture2ddecoder.js": "1.1.0",
     "three": "^0.180.0"
   }
 }

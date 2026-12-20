@@ -105,6 +105,22 @@ class Editor:
                 view=m.view();self.model=m;return view
             if op=='export':return self.save('Rhenium.dff',self.model.write(q['scene'],q['version']))
         if app=='livermore':
+            if op=='mobile':
+                from .mobile import Mobile
+                self.mobile=Mobile([self.src/clean(x) for x in q['files']])
+                return list(self.mobile.items)
+            if op=='mobile-read':return self.mobile.read(key)
+            if op=='map':
+                from .maptool import Map
+                self.map=Map(self.img,[self.src/clean(x) for x in q['extra']])
+                return dict(names=list(self.map.groups),placed=self.map.placed,missing=self.map.missing)
+            if op=='map-ext':self.ext=Dictionary(p.read_bytes());return list(self.ext.entries)
+            if op=='map-ext-read':return pic(*self.ext.read(key))
+            if op=='map-model':return self.map.model(key)
+            if op=='map-dict':
+                self.mapdict=self.map.dictionary(key)
+                return list(self.mapdict.entries) if self.mapdict else []
+            if op=='map-tex':return pic(*self.mapdict.read(key))
             if op=='img':
                 self.img=Archive(p,self.src/clean(q['dir']) if q.get('dir') else None)
                 self.embedded=None

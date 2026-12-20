@@ -3,7 +3,7 @@ import store as s
 TOKEN=os.environ['BOT_TOKEN']
 ADMINS={int(k) for k in os.getenv('ADMIN_TELEGRAM_IDS','8413029966').split(',')}
 TARGET=int(os.getenv('REFERRAL_TARGET','3'))
-SCOPE=os.getenv('REFERRAL_SCOPE','ALL')
+TARGETS={'LIVERMORE':TARGET,'RHENIUM':int(os.getenv('RHENIUM_TARGET','8'))}
 CHANNEL='@livermore_channel'
 NAME='livermoretool_bot'
 state={}
@@ -16,34 +16,44 @@ def send(uid,text,rows=()):
 def subscribed(uid):
     m=tg('getChatMember',chat_id=CHANNEL,user_id=uid)
     return m['status'] in ('member','administrator','creator') or (m['status']=='restricted' and m.get('is_member',False))
+def choices(uid):
+    send(uid,'Какой ключ открыть первым? Приглашения списываются только при выдаче. Каждый друг учитывается один раз.',[[(p.title()+' · '+str(t)+' приглашений','goal '+p)] for p,t in TARGETS.items()])
 def referral(uid,automatic=False):
-    if not subscribed(uid):
-        if automatic:return
-        return send(uid,'Для получения ключа подпишитесь на канал и проверьте подписку.',
-            [[('Канал','https://t.me/livermore_channel')],[('Проверить подписку','ref')]])
     with s.tx() as db:
-        row=db.execute('SELECT reward FROM users WHERE uid=?',(uid,)).fetchone()
-        ids=[r[0] for r in db.execute('SELECT uid FROM users WHERE referrer=?',(uid,))]
-    if automatic and (row[0] or len(ids)<TARGET):return
-    count=0
+        row=db.execute('SELECT product FROM goal WHERE uid=?',(uid,)).fetchone()
+        product=row[0] if row else 'LIVERMORE'
+        target=TARGETS[product]
+        done=db.execute('SELECT key_id FROM claims WHERE uid=? AND product=?',(uid,product)).fetchone()
+        ids=[x[0] for x in db.execute('SELECT uid FROM users WHERE referrer=? AND uid NOT IN (SELECT invitee FROM spent) ORDER BY joined,uid',(uid,))]
+    back=[[('Выбрать другой ключ','options')]]
+    if done:
+        if not automatic:send(uid,f'{product} уже выдан • №{done[0]}',back)
+        return
+    if automatic and (not row or len(ids)<target):return
+    if not subscribed(uid):
+        if not automatic:send(uid,'Подпишитесь на канал, затем проверьте подписку.',[[('Канал','https://t.me/livermore_channel')],[('Проверить подписку','ref')]]+back)
+        return
+    valid=[]
     for other in ids:
-        count+=int(subscribed(other))
-        if count>=TARGET:break
-    url=f'https://t.me/{NAME}?start=ref_{uid}'
-    txt=f'Пригласите {TARGET} новых пользователей по своей ссылке. Каждый должен запустить бота и подписаться на канал.\n{url}\nЗачтено {count} из {TARGET}. Награда • {SCOPE}, навсегда, 1 устройство.'
-    if row[0]:return send(uid,txt+f'\nНаграда №{row[0]} уже выдана.')
-    if count>=TARGET and subscribed(uid):
-        result=s.reward(uid,count,TARGET,SCOPE)
-        if result:
-            kid,key=result
-            try:send(uid,f'Ваша награда №{kid} • {SCOPE}\n<code>{key}</code>\nСохраните ключ. Повторно он не отображается.')
-            except Exception:
-                with s.tx() as db:
-                    if db.execute('UPDATE licenses SET status="revoked" WHERE id=? AND used_count=0',(kid,)).rowcount:
-                        db.execute('UPDATE users SET reward=NULL WHERE uid=? AND reward=?',(uid,kid))
-                raise
-            return
-    if not automatic:send(uid,txt,[[('Проверить приглашения','ref')]])
+        if subscribed(other):valid.append(other)
+        if len(valid)==target:break
+    if len(valid)<target:
+        if not automatic:send(uid,f'{product} • навсегда, 1 устройство.\nЗачтено {len(valid)} из {target}. Друзья должны впервые запустить бота по ссылке и подписаться на канал.\nhttps://t.me/{NAME}?start=ref_{uid}',[[('Проверить приглашения','ref')]]+back)
+        return
+    with s.tx() as db:
+        if db.execute('SELECT 1 FROM claims WHERE uid=? AND product=?',(uid,product)).fetchone():return
+        if db.execute('SELECT 1 FROM goal WHERE uid=? AND product<>?',(uid,product)).fetchone():return
+        if any(db.execute('SELECT 1 FROM spent WHERE invitee=?',(i,)).fetchone() for i in valid):return
+        kid,key=s.issue(db,product,0,1,uid)
+        db.execute('INSERT INTO claims VALUES(?,?,?)',(uid,product,kid))
+        db.executemany('INSERT INTO spent VALUES(?,?)',[(i,kid) for i in valid])
+    try:send(uid,f'{product} • №{kid} • навсегда\n<code>{key}</code>\nСохраните ключ.',back)
+    except Exception:
+        with s.tx() as db:
+            if db.execute("UPDATE licenses SET status='revoked' WHERE id=? AND used_count=0",(kid,)).rowcount:
+                db.execute('DELETE FROM claims WHERE key_id=?',(kid,))
+                db.execute('DELETE FROM spent WHERE key_id=?',(kid,))
+        raise
 def credit(uid):
     with s.tx() as db:
         r=db.execute('SELECT referrer FROM users WHERE uid=?',(uid,)).fetchone()
@@ -52,8 +62,8 @@ def credit(uid):
         except Exception:print('Повторная проверка награды доступна по /ref',flush=True)
 def menu(uid):
     state.pop(uid,None)
-    if uid not in ADMINS:return referral(uid)
-    send(uid,'<b>License Hub</b>\n/new • выпуск\n/list • список\n/info 12 • сведения\n/reset 12 • сброс устройств\n/revoke 12 • отзыв',[[('Новый ключ','new'),('Ключи','list 0')],[('Рефералы','ref')]])
+    if uid not in ADMINS:return choices(uid)
+    send(uid,'<b>License Hub</b>\n/new • выпуск\n/list • список\n/info 12 • сведения\n/reset 12 • сброс устройств\n/revoke 12 • отзыв',[[('Новый ключ','new'),('Ключи','list 0')],[('Рефералы','options')]])
 def describe(r):
     end=r['expires_at']
     left='∞' if not r['max_uses'] else str(r['max_uses']-r['used_count'])
@@ -67,8 +77,14 @@ def process(uid,cmd,button=False):
     who=int(ref[4:]) if op=='start' and re.fullmatch(r'ref_[0-9]{1,16}',ref) else None
     s.register(uid,who)
     if op in ('start','ref'):credit(uid)
+    if op=='options':return choices(uid)
+    if (op=='goal' or op=='start') and ref.upper() in TARGETS:
+        with s.tx() as db:db.execute('INSERT OR REPLACE INTO goal VALUES(?,?)',(uid,ref.upper()))
+        return referral(uid)
     if op in ('start','menu','cancel'):return menu(uid)
-    if op=='ref':return referral(uid)
+    if op=='ref':
+        with s.tx() as c:chosen=c.execute('SELECT 1 FROM goal WHERE uid=?',(uid,)).fetchone()
+        return referral(uid) if chosen else choices(uid)
     if uid not in ADMINS:return menu(uid)
     if op=='new':
         state[uid]={'stage':'product'}
@@ -114,7 +130,7 @@ def process(uid,cmd,button=False):
     menu(uid)
 def main():
     if tg('getMe')['username'].lower()!=NAME or tg('getWebhookInfo')['url']:raise RuntimeError('Нужен отдельный бот с long polling')
-    if SCOPE not in s.SCOPES or TARGET<1:raise RuntimeError('REFERRAL_TARGET / REFERRAL_SCOPE')
+    if min(TARGETS.values())<1:raise RuntimeError('REFERRAL_TARGET / RHENIUM_TARGET')
     offset=0
     while True:
         try:

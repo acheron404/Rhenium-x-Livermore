@@ -4,6 +4,9 @@ from pathlib import Path
 from core import runtime
 BASE=Path(__file__).resolve().parent/'dist'
 class Bridge:
+    def openBot(self):
+        import webbrowser
+        return webbrowser.open('https://t.me/livermoretool_bot?start=livermore')
     def call(self,data):return runtime.request(data)
     def pick(self,multiple):
         selected=win.create_file_dialog(webview.FileDialog.OPEN,allow_multiple=multiple) or []
