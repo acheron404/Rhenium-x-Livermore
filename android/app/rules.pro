@@ -1,0 +1,7 @@
+-keep class tools.pulse.studio.MainActivity { public *; }
+-keepclassmembers class * { @android.webkit.JavascriptInterface <methods>; }
+-keep class com.chaquo.python.** { *; }
+-dontwarn javax.naming.**
+-dontwarn org.bouncycastle.jsse.**
+-dontwarn java.lang.management.**
+-dontwarn javax.management.**

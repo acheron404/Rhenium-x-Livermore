@@ -1,0 +1,131 @@
+#!/bin/bash
+set +x
+set -Eeuo pipefail
+umask 077
+export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+export LC_ALL=C.UTF-8
+unset PYTHONPATH PYTHONHOME HUB_DATA
+fail(){ echo "$*" >&2;exit 1; }
+APP=/opt/license-hub
+DATA=/var/lib/license-hub
+BACK=/var/backups/license-hub
+NG=/etc/nginx/nginx.conf
+SYSTEM=/etc/systemd/system
+project(){
+ mkdir -p "$1"
+@@SOURCE@@
+}
+if [[ ${1:-} == --extract ]];then [[ $# == 2 && ! -e $2 ]];project "$2";exit;fi
+[[ $EUID == 0 ]] || fail 'sudo bash install-license-hub.sh'
+. /etc/os-release
+[[ $ID == ol && ${VERSION_ID%%.*} == 9 ]] || fail 'Требуется Oracle Linux 9'
+exec 9>/run/license-hub.lock
+flock -n 9 || fail 'Установщик уже работает'
+for p in "$APP" "$DATA" "$BACK" "$NG" "$APP/.env"; do [[ ! -L $p ]] || fail "Проверьте $p"; done
+[[ ! -e $APP || -f $APP/.hub-managed || -f $APP/.env ]] || fail 'Нештатный /opt/license-hub'
+systemctl is-active --quiet nginx
+nginx -t
+TMP=$(mktemp -d)
+trap 'rm -rf -- "$TMP"' EXIT
+project "$TMP/app"
+dnf install -y python3.11 python3.11-pip cronie ca-certificates
+command -v curl >/dev/null || dnf install -y curl-minimal
+systemctl enable --now crond
+python3.11 "$TMP/app/route.py" "$NG" "$TMP/nginx"
+if [[ -s $APP/.env ]];then cp "$APP/.env" "$TMP/env";else touch "$TMP/env";fi
+grep -q '^BOT_TOKEN=.' "$TMP/env" || {
+ read -rs -p 'BOT_TOKEN @livermoretool_bot: ' token </dev/tty
+ echo
+ [[ $token =~ ^[0-9]+:[a-zA-Z0-9_-]{25,}$ ]] || fail 'Неверный формат'
+ sed -i '/^BOT_TOKEN=/d' "$TMP/env"
+ printf '\nBOT_TOKEN=%s\n' "$token" >>"$TMP/env"
+ unset token
+}
+for v in ADMIN_TELEGRAM_IDS=8413029966 REFERRAL_TARGET=3 REFERRAL_SCOPE=ALL;do
+ grep -q "^${v%%=*}=" "$TMP/env" || printf '\n%s\n' "$v" >>"$TMP/env"
+done
+python3.11 -I - "$TMP/env" <<'CHECK'
+import sys,urllib.request,json
+v=dict(x.strip().split('=',1) for x in open(sys.argv[1]) if '=' in x and not x.startswith('#'))
+def tg(method):
+    try:
+        with urllib.request.urlopen("https://api.telegram.org/bot"+v['BOT_TOKEN'].strip("\"'")+"/"+method,timeout=15) as f:return json.load(f)['result']
+    except Exception:sys.exit('Нет ответа Telegram. Проверьте токен и сеть.')
+bot=tg('getMe')
+if bot['username'].lower()!='livermoretool_bot' or tg('getWebhookInfo')['url']:sys.exit('Нужен @livermoretool_bot без webhook')
+if tg('getChatMember?chat_id=%40livermore_channel&user_id='+str(bot['id']))['status'] not in ('administrator','creator'):sys.exit('Назначьте бота администратором @livermore_channel')
+CHECK
+id license-hub >/dev/null 2>&1 || useradd -r -U -d "$DATA" -s /sbin/nologin license-hub
+install -d -m 0755 "$APP"
+install -d -m 0700 -o license-hub -g license-hub "$DATA"
+install -d -m 0700 "$BACK"
+touch "$APP/.hub-managed"
+if [[ ! -x $APP/venv/bin/python ]];then (umask 022; python3.11 -m venv "$APP/venv");fi
+(umask 022; "$APP/venv/bin/python" -m pip install --disable-pip-version-check 'uvicorn>=0.30,<1' 'fastapi>=0.115,<1' 'cryptography>=44,<50')
+install -m 0700 "$TMP/app/backup" "$APP/backup"
+if [[ -s $DATA/licenses.db ]];then "$APP/backup"; fi
+cp -a "$NG" "$BACK/nginx-$(date +%Y%m%d-%H%M%S).conf"
+cp -a "$NG" "$TMP/original"
+for f in api.py store.py bot.py;do install -m 0644 "$TMP/app/$f" "$APP/$f";done
+install -m 0600 "$TMP/env" "$APP/.env"
+pub=$(runuser -u license-hub -- "$APP/venv/bin/python" -B "$APP/store.py" init)
+printf '%s\n' "$pub" >"$APP/public-key.txt"
+for unit in api bot;do
+ run="$APP/venv/bin/python -B $APP/bot.py"
+ if [[ $unit == api ]];then run="$APP/venv/bin/python -B -m uvicorn api:app --host 127.0.0.1 --port 8090 --no-access-log --no-proxy-headers";fi
+ cat >"$SYSTEM/license-$unit.service" <<UNIT
+[Unit]
+Description=License Hub $unit
+After=network-online.target
+Wants=network-online.target
+[Service]
+User=license-hub
+Group=license-hub
+WorkingDirectory=$APP
+EnvironmentFile=$APP/.env
+ExecStart=$run
+Restart=always
+RestartSec=5
+PrivateTmp=true
+NoNewPrivileges=true
+ProtectHome=true
+ProtectSystem=strict
+ReadWritePaths=$DATA
+UMask=0077
+UNIT
+ if [[ $unit == api ]];then echo 'UnsetEnvironment=BOT_TOKEN HUB_DATA' >>"$SYSTEM/license-$unit.service"
+ else echo "UnsetEnvironment=HUB_DATA" >>"$SYSTEM/license-$unit.service"; echo "InaccessiblePaths=$DATA/signing.key" >>"$SYSTEM/license-$unit.service";fi
+ printf '[Install]\nWantedBy=multi-user.target\n' >>"$SYSTEM/license-$unit.service"
+ chmod 0644 "$SYSTEM/license-$unit.service"
+done
+systemctl daemon-reload
+systemctl enable license-api license-bot
+systemctl restart license-api license-bot
+health(){
+ curl --noproxy '*' -fsS --max-time 5 "$@" | grep -Fq "$pub"
+}
+ready=0
+for i in {1..20};do if health http://127.0.0.1:8090/license-api/v1/health 2>/dev/null;then ready=1;break;fi;sleep 1;done
+((ready)) || fail 'Не запустился API. Проверьте journalctl -u license-api'
+systemctl is-active --quiet license-bot
+rollback(){
+ trap - EXIT INT TERM HUP
+ cat "$TMP/original" >"$NG"
+ nginx -t && systemctl reload nginx
+ rm -rf -- "$TMP"
+ exit 1
+}
+cmp "$TMP/original" "$NG" || fail 'nginx.conf изменился при установке'
+trap rollback EXIT INT TERM HUP
+cat "$TMP/nginx" >"$NG"
+nginx -t
+systemctl reload nginx
+sleep 1
+health --connect-to 158.180.41.136:443:127.0.0.1:443 https://158.180.41.136/license-api/v1/health
+trap - INT TERM HUP
+trap 'rm -rf -- "$TMP"' EXIT
+printf '19 3 * * * root /opt/license-hub/backup\n' >/etc/cron.d/license-hub
+chmod 0644 /etc/cron.d/license-hub
+"$APP/backup"
+printf '\nLICENSE_PUBLIC_KEY=%s\nСохраните в GitHub Actions Variables. Закрытый ключ остаётся на VPS.\n' "$pub"
+

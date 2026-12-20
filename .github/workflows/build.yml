@@ -1,0 +1,156 @@
+name: Studio releases
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+permissions:
+  contents: read
+env:
+  LICENSE_API_URL: ${{ vars.LICENSE_API_URL }}
+  LICENSE_PUBLIC_KEY: ${{ vars.LICENSE_PUBLIC_KEY }}
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - name: Validate public configuration and installer
+        run: |
+          python - <<'PY'
+          import os,base64
+          if len(base64.b64decode(os.environ["LICENSE_PUBLIC_KEY"],validate=True))!=32:
+              raise SystemExit("Set LICENSE_PUBLIC_KEY from the server in Actions Variables")
+          PY
+          python - <<'PY'
+          import os, re
+          url = os.environ['LICENSE_API_URL'].rstrip('/')
+          if not re.fullmatch(r'https://[A-Za-z0-9.-]+(?::[0-9]+)?/license-api/v1', url):
+              raise SystemExit("Check LICENSE_API_URL in Actions Variables")
+          PY
+          python bundle.py
+          git show HEAD:install-license-hub.sh | cmp - install-license-hub.sh
+          bash -n install-license-hub.sh
+          bash install-license-hub.sh --extract "$RUNNER_TEMP/hub-files"
+      - name: Test formats and API
+        run: |
+          python -m pip install -r requirements-test.txt
+          npm ci
+          node build.cjs
+          npm test
+          python -m pytest tests -q
+      - name: Exercise editor UI
+        run: |
+          python -m playwright install --with-deps chromium
+          python tests/smoke_ui.py
+  android:
+    needs: verify
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.11.1'
+      - name: Assemble local resources
+        run: |
+          npm ci
+          node build.cjs
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" 'platforms;android-35' 'build-tools;35.0.0'
+      - name: Build and verify signed release APKs
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+          KEYSTORE_PATH: ${{ runner.temp }}/studio.jks
+        run: |
+          set -eu
+          umask 077
+          trap 'rm -f "$KEYSTORE_PATH"' EXIT
+          : "${KEYSTORE_BASE64:?Set Actions secret KEYSTORE_BASE64}"
+          : "${KEY_ALIAS:?Set Actions secret KEY_ALIAS}"
+          : "${KEYSTORE_PASSWORD:?Set Actions secret KEYSTORE_PASSWORD}"
+          : "${KEY_PASSWORD:?Set Actions secret KEY_PASSWORD}"
+          printf '%s' "$KEYSTORE_BASE64" | base64 -d >"$KEYSTORE_PATH"
+          unset KEYSTORE_BASE64
+          gradle --no-daemon :app:assembleLivermoreRelease :app:assembleRheniumRelease
+          cp android/app/build/outputs/apk/livermore/release/*.apk LiverMore.apk
+          cp android/app/build/outputs/apk/rhenium/release/*.apk Rhenium.apk
+          for apk in LiverMore.apk Rhenium.apk; do
+            "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --print-certs "$apk"
+          done
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Android
+          path: |
+            LiverMore.apk
+            Rhenium.apk
+          if-no-files-found: error
+  windows:
+    needs: verify
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - name: Build standalone Windows client
+        shell: pwsh
+        run: |
+          npm ci
+          node build.cjs
+          python -m pip install "pyinstaller>=6.11,<7" "pywebview==6.2.1" "cryptography>=44,<50" pillow
+          python -m PyInstaller --clean --noconfirm --onefile --windowed --name LiverMore --distpath release --icon assets/branding/livermore_icon.png --add-data "dist:dist" --collect-all webview --collect-submodules core desktop.py
+          if (!(Test-Path release/LiverMore.exe)) { throw "Missing executable" }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Windows
+          path: release/LiverMore.exe
+          if-no-files-found: error
+  publish:
+    if: github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+    needs: [android, windows]
+    permissions:
+      contents: write
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          path: release
+          merge-multiple: true
+      - name: Attach corresponding sources and checksums
+        run: |
+          git archive --format=zip -o release/Studio-Source.zip HEAD
+          cp LICENSE NOTICE.md README.md install-license-hub.sh release/
+          cd release && sha256sum *.apk *.exe *.zip install-license-hub.sh >SHA256SUMS.txt
+      - uses: softprops/action-gh-release@v2
+        with:
+          target_commitish: ${{ github.sha }}
+          tag_name: studio-v1.0.${{ github.run_number }}
+          name: LiverMore + Rhenium 1.0.${{ github.run_number }}
+          files: release/*
+          fail_on_unmatched_files: true
+          prerelease: true
+          body: |
+            Тестовая сборка. Проверяйте DFF на копиях. Исходники и лицензии приложены.

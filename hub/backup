@@ -1,0 +1,17 @@
+#!/bin/bash
+set -euo pipefail
+umask 077
+root=/var/backups/license-hub
+dst=$(mktemp -d "$root/snapshot-$(date +%Y%m%d-%H%M%S)-XXXX")
+python3.11 -I - "$dst" <<'PY'
+import sqlite3,sys
+a=sqlite3.connect('file:/var/lib/license-hub/licenses.db?mode=ro',uri=True)
+b=sqlite3.connect(sys.argv[1]+'/licenses.db')
+a.backup(b)
+if b.execute('pragma quick_check').fetchone()[0]!='ok':sys.exit(1)
+b.close()
+a.close()
+PY
+cp /var/lib/license-hub/signing.key /opt/license-hub/.env "$dst/"
+find "$root" -mindepth 1 -maxdepth 1 -type d -name 'snapshot-*' -mtime +30 -exec rm -rf -- {} +
+

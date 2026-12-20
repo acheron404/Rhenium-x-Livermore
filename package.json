@@ -1,0 +1,18 @@
+{
+  "name": "pulse-editors",
+  "version": "1.0.0",
+  "description": "",
+  "scripts": {
+    "test": "node tests/import.mjs",
+    "build": "node build.cjs"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "GPL-3.0-only",
+  "type": "commonjs",
+  "dependencies": {
+    "@resvg/resvg-js": "^2.6.2",
+    "esbuild": "^0.25.11",
+    "three": "^0.180.0"
+  }
+}

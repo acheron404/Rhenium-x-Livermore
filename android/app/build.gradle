@@ -1,0 +1,59 @@
+plugins {
+    id 'com.android.application'
+    id 'com.chaquo.python'
+}
+def pub=System.getenv('LICENSE_PUBLIC_KEY') ?: ''
+if (!(pub ==~ /[A-Za-z0-9+\/]{43}=/)) throw new GradleException("Set LICENSE_PUBLIC_KEY")
+def licenseApi = (System.getenv('LICENSE_API_URL') ?: 'https://158.180.41.136/license-api/v1').replaceAll('/+$', '')
+if (!(licenseApi ==~ 'https://[A-Za-z0-9.-]+(:[0-9]+)?/license-api/v1')) throw new GradleException('Set LICENSE_API_URL')
+android {
+    namespace 'tools.pulse.studio'
+    compileSdk 35
+    defaultConfig {
+        minSdk 26
+        targetSdk 35
+        versionCode (System.getenv('GITHUB_RUN_NUMBER') ?: '1').toInteger()
+        versionName "1.0."+versionCode
+        buildConfigField 'String','PUBLIC_KEY','"'+pub+'"'
+        buildConfigField 'String','LICENSE_API_URL','"'+licenseApi+'/"'
+        ndk { abiFilters 'arm64-v8a','x86_64' }
+    }
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+    buildFeatures { buildConfig true }
+    flavorDimensions += 'product'
+    productFlavors {
+        livermore {
+            dimension 'product'
+            applicationId 'tools.pulse.livermore'
+            resValue 'string','app_name','LiverMore'
+        }
+        rhenium {
+            dimension 'product'
+            applicationId 'tools.pulse.rhenium'
+            resValue 'string','app_name','Rhenium'
+        }
+    }
+    signingConfigs {
+        release {
+            storeFile file(System.getenv('KEYSTORE_PATH') ?: 'release.jks')
+            storePassword System.getenv('KEYSTORE_PASSWORD')
+            keyAlias System.getenv('KEY_ALIAS')
+            keyPassword System.getenv('KEY_PASSWORD')
+        }
+    }
+    buildTypes {
+        release {
+            signingConfig signingConfigs.release
+            minifyEnabled true
+            proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'rules.pro'
+        }
+    }
+    packaging { resources.excludes += ['META-INF/versions/9/OSGI-INF/MANIFEST.MF','META-INF/*.SF','META-INF/*.RSA','META-INF/*.DSA'] }
+}
+chaquopy {
+    defaultConfig { version = '3.11' }
+}
+dependencies { implementation 'org.bouncycastle:bcprov-jdk18on:1.80' }
